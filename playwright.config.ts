@@ -6,12 +6,9 @@ export default defineConfig({
   testDir: './tests',
   use: {
     baseURL,
+    trace: 'retain-on-failure',
     launchOptions: {
-      args: [
-        '--enable-webgl',
-        '--use-angle=swiftshader',
-        '--enable-unsafe-swiftshader',
-      ],
+      args: ['--enable-webgl', '--use-angle=swiftshader', '--enable-unsafe-swiftshader'],
     },
   },
   webServer: {

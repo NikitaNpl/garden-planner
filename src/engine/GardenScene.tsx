@@ -40,6 +40,28 @@ function CameraRig({
   const get = useThree((s) => s.get);
   const pending = useRef(0);
   useEffect(() => {
+    if (!import.meta.env.DEV || !(camera instanceof OrthographicCamera)) return;
+    const canvas = get().gl.domElement;
+    // Read the live camera even after OrbitControls stops emitting change events.
+    const readCamera = () => {
+      const current = controls.current;
+      if (!current) return null;
+      return {
+        position: camera.position.toArray(),
+        target: current.target.toArray(),
+        zoom: camera.zoom,
+      };
+    };
+    Object.defineProperty(canvas, 'readGardenCamera', {
+      value: readCamera,
+      configurable: true,
+    });
+    return () => {
+      Reflect.deleteProperty(canvas, 'readGardenCamera');
+    };
+  }, [camera, get]);
+
+  useEffect(() => {
     if (!(camera instanceof OrthographicCamera)) return;
     camera.zoom = fitZoom(width, height, span);
     camera.updateProjectionMatrix();
