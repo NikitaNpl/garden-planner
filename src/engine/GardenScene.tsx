@@ -3,40 +3,57 @@ import { OrbitControls } from '@react-three/drei';
 import { useEffect, useRef } from 'react';
 import { Vector3, OrthographicCamera } from 'three';
 import type { OrbitControls as OrbitControlsImpl } from 'three-stdlib';
-import { footprintCenter } from '../domain/coordinates';
+import { GARDEN_SIZE_CM, GRID_CM } from '../domain/coordinates';
+import { cmToMeters, footprintCenterInWorld } from './coordinates';
 
 export type CameraCommand = {
   action: 'left' | 'right' | 'reset';
   sequence: number;
 };
-const target = new Vector3(5, 0, 5);
+const gardenSize = cmToMeters(GARDEN_SIZE_CM);
+const gardenCenter = gardenSize / 2;
+const target = new Vector3(gardenCenter, 0, gardenCenter);
+const up = new Vector3(0, 1, 0);
+const minZoom = 8;
+const maxZoom = 180;
+
+function fitZoom(width: number, height: number) {
+  return Math.min(maxZoom, Math.max(minZoom, Math.min(width, height) / 17));
+}
 const initial = new Vector3(15, 10, 15);
 const polar = Math.acos(1 / Math.sqrt(3));
 function CameraRig({ command }: { command: CameraCommand }) {
   const controls = useRef<OrbitControlsImpl>(null);
   const camera = useThree((s) => s.camera);
-  const size = useThree((s) => s.size);
+  const { width, height } = useThree((s) => s.size);
+  const get = useThree((s) => s.get);
   const pending = useRef(0);
   useEffect(() => {
     if (!(camera instanceof OrthographicCamera)) return;
-    camera.zoom = Math.min(size.width, size.height) / 17;
+    camera.zoom = fitZoom(width, height);
     camera.updateProjectionMatrix();
-  }, [camera, size.width, size.height]);
+  }, [camera, width, height]);
   useEffect(() => {
     const c = controls.current;
     if (!c || !command.sequence) return;
     if (command.action === 'reset') {
       pending.current = 0;
+      // Drain the orbit and pan deltas before restoring the initial pose.
+      const damping = c.enableDamping;
+      c.enableDamping = false;
+      c.update();
+      c.enableDamping = damping;
       c.target.copy(target);
       camera.position.copy(initial);
       if (camera instanceof OrthographicCamera) {
-        camera.zoom = Math.min(size.width, size.height) / 17;
+        const { width, height } = get().size;
+        camera.zoom = fitZoom(width, height);
         camera.updateProjectionMatrix();
       }
       c.update();
     } else
       pending.current += command.action === 'left' ? -Math.PI / 2 : Math.PI / 2;
-  }, [command, camera, size.width, size.height]);
+  }, [command, camera, get]);
   useFrame((_, dt) => {
     const c = controls.current;
     if (!c || Math.abs(pending.current) < 0.00001) return;
@@ -44,32 +61,29 @@ function CameraRig({ command }: { command: CameraCommand }) {
       Math.abs(pending.current) < 0.002
         ? pending.current
         : pending.current * (1 - Math.exp(-12 * dt));
-    camera.position
-      .sub(c.target)
-      .applyAxisAngle(new Vector3(0, 1, 0), step)
-      .add(c.target);
+    camera.position.sub(c.target).applyAxisAngle(up, step).add(c.target);
     pending.current -= step;
     c.update();
   });
   return (
     <OrbitControls
       ref={controls}
-      target={[5, 0, 5]}
+      target={target}
       enableDamping
       dampingFactor={0.12}
       minPolarAngle={polar}
       maxPolarAngle={polar}
-      minZoom={8}
-      maxZoom={180}
+      minZoom={minZoom}
+      maxZoom={maxZoom}
       onStart={() => {
         pending.current = 0;
       }}
     />
   );
 }
-function Bed({ x, z }: { x: number; z: number }) {
+function Bed({ xCm, yCm }: { xCm: number; yCm: number }) {
   return (
-    <group position={footprintCenter(x, z, 300, 120)}>
+    <group position={footprintCenterInWorld(xCm, yCm, 300, 120)}>
       <mesh position={[0, 0.15, 0]}>
         <boxGeometry args={[3, 0.3, 1.2]} />
         <meshStandardMaterial color="#a67b50" />
@@ -90,22 +104,22 @@ function Bed({ x, z }: { x: number; z: number }) {
 function Plateau() {
   return (
     <group>
-      <mesh position={[5, -0.35, 5]}>
-        <boxGeometry args={[10, 0.7, 10]} />
+      <mesh position={[gardenCenter, -0.375, gardenCenter]}>
+        <boxGeometry args={[gardenSize, 0.65, gardenSize]} />
         <meshStandardMaterial color="#987450" />
       </mesh>
-      <mesh position={[5, -0.025, 5]}>
-        <boxGeometry args={[10, 0.05, 10]} />
+      <mesh position={[gardenCenter, -0.025, gardenCenter]}>
+        <boxGeometry args={[gardenSize, 0.05, gardenSize]} />
         <meshStandardMaterial color="#a2bf80" />
       </mesh>
       <gridHelper
-        args={[10, 20, '#72935d', '#8eaa73']}
-        position={[5, 0.008, 5]}
+        args={[gardenSize, GARDEN_SIZE_CM / GRID_CM, '#72935d', '#8eaa73']}
+        position={[gardenCenter, 0.008, gardenCenter]}
       />
-      <Bed x={50} z={450} />
-      <Bed x={50} z={650} />
-      <Bed x={550} z={650} />
-      <group position={footprintCenter(550, 50, 300, 600)}>
+      <Bed xCm={50} yCm={450} />
+      <Bed xCm={50} yCm={650} />
+      <Bed xCm={550} yCm={650} />
+      <group position={footprintCenterInWorld(550, 50, 300, 600)}>
         <mesh position={[0, 0.8, 0]}>
           <boxGeometry args={[3, 1.6, 6]} />
           <meshStandardMaterial
@@ -145,7 +159,7 @@ export function GardenScene({ command }: { command: CameraCommand }) {
   return (
     <Canvas
       orthographic
-      camera={{ position: [15, 10, 15], zoom: 35, near: 0.1, far: 200 }}
+      camera={{ position: initial, zoom: 35, near: 0.1, far: 200 }}
       dpr={[1, 1.5]}
       fallback={<p>WebGL недоступен.</p>}
     >
