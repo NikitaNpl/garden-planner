@@ -1,4 +1,5 @@
 import { describe, expect, it } from 'vitest';
+
 import { footprintCenterCm } from './coordinates';
 
 describe('footprint center in centimeters', () => {
