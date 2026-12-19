@@ -72,6 +72,8 @@ test('renders the garden and restores the camera after interaction', async ({
   await page.mouse.move(x - 100, y);
   await page.mouse.up();
   await reset.press('Enter');
+  // Compare camera frames with the hover marker outside the canvas.
+  await page.mouse.move(0, 0);
   expect((await settledFrame(canvas)).equals(initial)).toBe(true);
   expect(errors).toEqual([]);
 });
