@@ -1,123 +1,10 @@
-import { Canvas, useFrame, useThree } from '@react-three/fiber';
-import { OrbitControls } from '@react-three/drei';
-import { useEffect, useMemo, useRef } from 'react';
-import { Vector3, OrthographicCamera } from 'three';
-import type { OrbitControls as OrbitControlsImpl } from 'three-stdlib';
+import { Canvas } from '@react-three/fiber';
+import { CameraRig, type CameraBinding } from './CameraRig';
 import type { GardenSpace, GridCell } from '../domain/space';
 import { GardenGrid, CellMarker } from './GardenGrid';
 import { CellInteraction, type CellInput } from './CellInteraction';
 import { cmToMeters, footprintCenterInWorld } from './coordinates';
 
-export type CameraCommand = {
-  action: 'left' | 'right' | 'reset';
-  sequence: number;
-};
-const up = new Vector3(0, 1, 0);
-const minZoom = 8;
-const maxZoom = 180;
-
-function fitZoom(width: number, height: number, span: number) {
-  return Math.min(maxZoom, Math.max(minZoom, Math.min(width, height) / span));
-}
-
-const polar = Math.acos(1 / Math.sqrt(3));
-function CameraRig({
-  command,
-  target,
-  initial,
-  span,
-  onAzimuth,
-}: {
-  command: CameraCommand;
-  target: Vector3;
-  initial: Vector3;
-  span: number;
-  onAzimuth: (angle: number) => void;
-}) {
-  const controls = useRef<OrbitControlsImpl>(null);
-  const camera = useThree((s) => s.camera);
-  const { width, height } = useThree((s) => s.size);
-  const get = useThree((s) => s.get);
-  const pending = useRef(0);
-  useEffect(() => {
-    if (!import.meta.env.DEV || !(camera instanceof OrthographicCamera)) return;
-    const canvas = get().gl.domElement;
-    // Read the live camera even after OrbitControls stops emitting change events.
-    const readCamera = () => {
-      const current = controls.current;
-      if (!current) return null;
-      return {
-        position: camera.position.toArray(),
-        target: current.target.toArray(),
-        zoom: camera.zoom,
-      };
-    };
-    Object.defineProperty(canvas, 'readGardenCamera', {
-      value: readCamera,
-      configurable: true,
-    });
-    return () => {
-      Reflect.deleteProperty(canvas, 'readGardenCamera');
-    };
-  }, [camera, get]);
-
-  useEffect(() => {
-    if (!(camera instanceof OrthographicCamera)) return;
-    camera.zoom = fitZoom(width, height, span);
-    camera.updateProjectionMatrix();
-  }, [camera, width, height, span]);
-  useEffect(() => {
-    const c = controls.current;
-    if (!c || !command.sequence) return;
-    if (command.action === 'reset') {
-      pending.current = 0;
-      // Drain the orbit and pan deltas before restoring the initial pose.
-      const damping = c.enableDamping;
-      c.enableDamping = false;
-      c.update();
-      c.enableDamping = damping;
-      c.target.copy(target);
-      camera.position.copy(initial);
-      if (camera instanceof OrthographicCamera) {
-        const { width, height } = get().size;
-        camera.zoom = fitZoom(width, height, span);
-        camera.updateProjectionMatrix();
-      }
-      c.update();
-    } else pending.current += command.action === 'left' ? -Math.PI / 2 : Math.PI / 2;
-  }, [command, camera, get, span, initial, target]);
-  useFrame((_, dt) => {
-    const c = controls.current;
-    if (!c || Math.abs(pending.current) < 0.00001) return;
-    const step =
-      Math.abs(pending.current) < 0.002
-        ? pending.current
-        : pending.current * (1 - Math.exp(-12 * dt));
-    camera.position.sub(c.target).applyAxisAngle(up, step).add(c.target);
-    pending.current -= step;
-    c.update();
-  });
-  return (
-    <OrbitControls
-      ref={controls}
-      target={target}
-      onChange={() => {
-        const c = controls.current;
-        if (c)
-          onAzimuth((Math.round(((c.getAzimuthalAngle() * 180) / Math.PI + 360) * 10) % 3600) / 10);
-      }}
-      enableDamping
-      dampingFactor={0.12}
-      minPolarAngle={polar}
-      maxPolarAngle={polar}
-      minZoom={minZoom}
-      maxZoom={maxZoom}
-      onStart={() => {
-        pending.current = 0;
-      }}
-    />
-  );
-}
 function Bed({ xCm, yCm }: { xCm: number; yCm: number }) {
   return (
     <group position={footprintCenterInWorld(xCm, yCm, 300, 120)}>
@@ -191,32 +78,24 @@ function Plateau({ space }: { space: GardenSpace }) {
   );
 }
 export function GardenScene({
-  command,
+  controller,
+  mode,
   space,
   onHover,
   onSelect,
   hovered,
   selected,
   onAzimuth,
-}: CellInput & {
-  onAzimuth: (angle: number) => void;
-  command: CameraCommand;
-  hovered: GridCell | null;
-  selected: GridCell | null;
-}) {
-  const target = useMemo(() => new Vector3(space.widthCm / 200, 0, space.heightCm / 200), [space]);
+}: CellInput &
+  CameraBinding & {
+    hovered: GridCell | null;
+    selected: GridCell | null;
+  }) {
   const longestSide = cmToMeters(Math.max(space.widthCm, space.heightCm));
-  const initial = useMemo(
-    () => target.clone().add(new Vector3(longestSide, longestSide, longestSide)),
-    [target, longestSide],
-  );
-  const span = 1.7 * longestSide;
   return (
     <Canvas
       orthographic
       camera={{
-        position: initial,
-        zoom: 35,
         near: 0.1,
         far: Math.max(200, longestSide * 4),
       }}
@@ -232,13 +111,12 @@ export function GardenScene({
         <CellMarker space={space} cell={hovered} />
       )}
       <CameraRig
-        command={command}
-        target={target}
-        initial={initial}
-        span={span}
+        controller={controller}
+        width={cmToMeters(space.widthCm)}
+        depth={cmToMeters(space.heightCm)}
         onAzimuth={onAzimuth}
       />
-      <CellInteraction space={space} onHover={onHover} onSelect={onSelect} />
+      <CellInteraction mode={mode} space={space} onHover={onHover} onSelect={onSelect} />
     </Canvas>
   );
 }

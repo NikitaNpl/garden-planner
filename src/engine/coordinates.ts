@@ -28,9 +28,7 @@ export function gardenToWorld(p: GardenPoint): WorldPoint {
 function floorCm(meters: number) {
   const cm = meters * 100,
     nearest = Math.round(cm);
-  return Math.abs(cm - nearest) <= Number.EPSILON * Math.abs(cm) * 2
-    ? nearest
-    : Math.floor(cm);
+  return Math.abs(cm - nearest) <= Number.EPSILON * Math.abs(cm) * 2 ? nearest : Math.floor(cm);
 }
 export function worldToGarden(p: WorldPoint): GardenPoint {
   const xCm = floorCm(p.x),
