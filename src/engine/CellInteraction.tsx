@@ -1,12 +1,7 @@
 import { useEffect, useMemo, useRef } from 'react';
 import { useFrame, useThree } from '@react-three/fiber';
 import { Plane, Raycaster, Vector2, Vector3 } from 'three';
-import {
-  pointToCell,
-  type GardenSpace,
-  type GardenPoint,
-  type GridCell,
-} from '../domain/space';
+import { pointToCell, type GardenSpace, type GardenPoint, type GridCell } from '../domain/space';
 import { worldToGarden, type WorldPoint } from './coordinates';
 
 export interface Hit {
@@ -14,13 +9,15 @@ export interface Hit {
   point: GardenPoint;
   world: WorldPoint;
 }
+export type InteractionMode = 'view' | 'edit';
 export interface CellInput {
+  mode: InteractionMode;
   space: GardenSpace;
   onHover: (hit: Hit | null) => void;
   onSelect: (cell: GridCell) => void;
 }
 const surface = new Plane(new Vector3(0, 1, 0), 0);
-export function CellInteraction({ space, onHover, onSelect }: CellInput) {
+export function CellInteraction({ mode, space, onHover, onSelect }: CellInput) {
   const { camera, gl } = useThree();
   const pointer = useRef<{ x: number; y: number } | null>(null);
   const previous = useRef<Hit | null>(null);
@@ -39,28 +36,20 @@ export function CellInteraction({ space, onHover, onSelect }: CellInput) {
         y >= rect.bottom
       )
         return null;
-      ndc.set(
-        (2 * (x - rect.left)) / rect.width - 1,
-        1 - (2 * (y - rect.top)) / rect.height,
-      );
+      ndc.set((2 * (x - rect.left)) / rect.width - 1, 1 - (2 * (y - rect.top)) / rect.height);
       camera.updateMatrixWorld();
       ray.setFromCamera(ndc, camera);
       if (!ray.ray.intersectPlane(surface, intersection)) return null;
       const point = worldToGarden(intersection),
         cell = pointToCell(space, point);
-      return cell
-        ? { point, cell, world: { x: intersection.x, y: 0, z: intersection.z } }
-        : null;
+      return cell ? { point, cell, world: { x: intersection.x, y: 0, z: intersection.z } } : null;
     };
   }, [camera, gl, space]);
   useFrame(() => {
     const p = pointer.current;
     if (!p && !previous.current) return;
     const hit = p ? pick(p.x, p.y) : null;
-    if (
-      hit?.world.x === previous.current?.world.x &&
-      hit?.world.z === previous.current?.world.z
-    )
+    if (hit?.world.x === previous.current?.world.x && hit?.world.z === previous.current?.world.z)
       return;
     previous.current = hit;
     onHover(hit);
@@ -72,32 +61,26 @@ export function CellInteraction({ space, onHover, onSelect }: CellInput) {
     function down(e: PointerEvent) {
       if (e.target !== canvas && !active.size) return;
       active.add(e.pointerId);
+      if (e.target === canvas) canvas.setPointerCapture(e.pointerId);
       tap =
-        active.size === 1 && e.button === 0 && e.isPrimary
+        mode === 'edit' && active.size === 1 && e.button === 0 && e.isPrimary
           ? { id: e.pointerId, x: e.clientX, y: e.clientY }
           : null;
     }
     function move(e: PointerEvent) {
-      if (
-        tap?.id === e.pointerId &&
-        (tap.x !== e.clientX || tap.y !== e.clientY)
-      )
-        tap = null;
+      if (tap?.id === e.pointerId && (tap.x !== e.clientX || tap.y !== e.clientY)) tap = null;
       pointer.current =
-        e.pointerType !== 'touch' && e.target === canvas
-          ? { x: e.clientX, y: e.clientY }
-          : null;
+        e.pointerType !== 'touch' && e.target === canvas ? { x: e.clientX, y: e.clientY } : null;
     }
     function up(e: PointerEvent) {
-      if (
-        tap?.id === e.pointerId &&
-        tap.x === e.clientX &&
-        tap.y === e.clientY
-      ) {
+      if (tap?.id === e.pointerId && tap.x === e.clientX && tap.y === e.clientY) {
         const hit = pick(e.clientX, e.clientY);
         if (hit) onSelect(hit.cell);
       }
       active.delete(e.pointerId);
+      tap = null;
+    }
+    function cancelTap() {
       tap = null;
     }
     function clear() {
@@ -114,6 +97,7 @@ export function CellInteraction({ space, onHover, onSelect }: CellInput) {
     window.addEventListener('pointercancel', cancel, true);
     window.addEventListener('blur', cancel);
     canvas.addEventListener('pointerleave', clear);
+    canvas.addEventListener('wheel', cancelTap, true);
     return () => {
       window.removeEventListener('pointerdown', down, true);
       window.removeEventListener('pointermove', move, true);
@@ -121,7 +105,8 @@ export function CellInteraction({ space, onHover, onSelect }: CellInput) {
       window.removeEventListener('pointercancel', cancel, true);
       window.removeEventListener('blur', cancel);
       canvas.removeEventListener('pointerleave', clear);
+      canvas.removeEventListener('wheel', cancelTap, true);
     };
-  }, [gl, pick, onSelect]);
+  }, [gl, pick, onSelect, mode]);
   return null;
 }

@@ -1,9 +1,7 @@
 import { test, expect } from '@playwright/test';
 
 test.use({ viewport: { width: 1100, height: 840 }, hasTouch: true });
-test('picks the same off-center cell through one full orbit', async ({
-  page,
-}) => {
+test('picks the same off-center cell through one full orbit', async ({ page }) => {
   test.setTimeout(90000);
   await page.goto('/');
   const canvas = page.locator('canvas');
@@ -23,9 +21,7 @@ test('picks the same off-center cell through one full orbit', async ({
   }
   const selected = page.getByLabel('Выбор', { exact: true }),
     hover = page.getByLabel('Наведение', { exact: true });
-  for (const [step, angle] of [
-    45, 90, 135, 180, 225, 270, 315, 0, 45,
-  ].entries()) {
+  for (const [step, angle] of [45, 90, 135, 180, 225, 270, 315, 0, 45].entries()) {
     if (step > 0) {
       await page.mouse.move(cx, cy);
       await page.mouse.down();
