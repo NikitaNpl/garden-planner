@@ -70,6 +70,7 @@ jobs:
                             fullDatabaseId body path line originalLine
                             author { login }
                             originalCommit { oid }
+                            pullRequestReview { commit { oid } }
                           }
                         }
                       }
@@ -82,6 +83,7 @@ jobs:
             });
             const alreadyReplied = new Set(replies
               .filter(reply => reply.user?.login === 'github-actions[bot]' && reply.in_reply_to_id &&
+                !reply.body.startsWith('**Исправлено** (') &&
                 reply.body.includes('<!-- codex-follow-up:' + head + ':' + reply.in_reply_to_id + ' -->'))
               .map(reply => String(reply.in_reply_to_id)));
             const codexAuthors = new Set(['chatgpt-codex-connector', 'chatgpt-codex-connector[bot]']);
@@ -95,6 +97,8 @@ jobs:
                 const commentId = String(root?.fullDatabaseId ?? '');
                 if (thread.isResolved || !/^[1-9][0-9]*$/.test(commentId) ||
                     !codexAuthors.has(root.author?.login) || alreadyReplied.has(commentId)) continue;
+                if (root.originalCommit?.oid === head ||
+                    root.pullRequestReview?.commit?.oid === head) continue;
                 threads.push({
                   threadId: thread.id,
                   commentId,
@@ -169,7 +173,7 @@ jobs:
     permissions:
       pull-requests: write
     steps:
-      - name: Reply in the existing threads
+      - name: Reply and resolve fixed threads
         uses: actions/github-script@v8
         env:
           PR_NUMBER: ${{ needs.recheck.outputs.pr }}
@@ -203,26 +207,51 @@ jobs:
               owner, repo, pull_number, per_page: 100,
             });
 
+            async function isCurrentRevision() {
+              const { data: pull } = await github.rest.pulls.get({ owner, repo, pull_number });
+              return pull.state === 'open' && !pull.draft && pull.head.sha === head;
+            }
+
             for (const { commentId, status, reply } of results) {
+              const threadId = targets.get(commentId);
               const marker = '<!-- codex-follow-up:' + head + ':' + commentId + ' -->';
-              if (replies.some(item => item.user?.login === 'github-actions[bot]' &&
-                  String(item.in_reply_to_id) === commentId && item.body.includes(marker))) continue;
+              const existing = replies.find(item => item.user?.login === 'github-actions[bot]' &&
+                String(item.in_reply_to_id) === commentId && item.body.includes(marker));
+              const shouldResolve = status === 'fixed' &&
+                (!existing || existing.body.startsWith('**Исправлено** ('));
+              if (existing && !shouldResolve) continue;
 
               const { node } = await github.graphql(
                 'query($id: ID!) { node(id: $id) { ... on PullRequestReviewThread { isResolved } } }',
-                { id: targets.get(commentId) },
+                { id: threadId },
               );
               if (!node || node.isResolved) continue;
 
-              const { data: pull } = await github.rest.pulls.get({ owner, repo, pull_number });
-              if (pull.state !== 'open' || pull.draft || pull.head.sha !== head) {
+              if (!await isCurrentRevision()) {
                 core.notice('The PR changed during recheck. Skipping publication for the older revision.');
                 return;
               }
 
-              await github.rest.pulls.createReplyForReviewComment({
-                owner, repo, pull_number, comment_id: commentId,
-                body: '**' + labels[status] + '** (`' + head.slice(0, 7) + '`)\n\n' +
-                  reply.trim() + '\n\n' + marker,
-              });
+              if (!existing) {
+                await github.rest.pulls.createReplyForReviewComment({
+                  owner, repo, pull_number, comment_id: commentId,
+                  body: '**' + labels[status] + '** (`' + head.slice(0, 7) + '`)\n\n' +
+                    reply.trim() + '\n\n' + marker,
+                });
+              }
+
+              if (shouldResolve) {
+                if (!await isCurrentRevision()) {
+                  core.notice('The PR changed before resolution. Leaving the thread open.');
+                  return;
+                }
+
+                const { resolveReviewThread } = await github.graphql(
+                  'mutation($id: ID!) { resolveReviewThread(input: {threadId: $id}) { thread { isResolved } } }',
+                  { id: threadId },
+                );
+                if (!resolveReviewThread?.thread?.isResolved) {
+                  throw new Error('GitHub did not resolve review thread ' + threadId);
+                }
+              }
             }
