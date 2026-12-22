@@ -51,3 +51,21 @@ button:focus-visible {
   font-size: 14px;
   color: #586b58;
 }
+fieldset,
+form {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px;
+}
+fieldset {
+  border: 1px solid #c9d5c1;
+  border-radius: 9px;
+}
+input[type='number'] {
+  width: 6em;
+}
+button:disabled {
+  opacity: 0.55;
+  cursor: default;
+}

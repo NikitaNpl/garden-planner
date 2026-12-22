@@ -25,6 +25,7 @@ export const radians = (deg: number) => (deg * Math.PI) / 180;
 export const degrees = (rad: number) => (rad * 180) / Math.PI;
 export const normalizeAzimuth = (deg: number) => ((deg % 360) + 360) % 360;
 export const shortestTurn = (from: number, to: number) => normalizeAzimuth(to - from + 180) - 180;
+
 export function turnStep(remaining: number, dt: number) {
   return Math.abs(remaining) < cameraConfig.settleDegrees
     ? remaining
@@ -33,6 +34,7 @@ export function turnStep(remaining: number, dt: number) {
 
 export function clampZoom(value: number, min: number, max: number) {
   if (!Number.isFinite(value)) throw new RangeError('Zoom must be finite');
+
   return Math.min(max, Math.max(min, value));
 }
 
@@ -50,5 +52,6 @@ export function fitZoom(
   const clearance = width >= 10 && depth >= 10 ? 2.2 : 0.7;
   const horizontal = width * cos + depth * sin;
   const vertical = (width * sin + depth * cos) * Math.sin(e) + 2 * clearance * Math.cos(e);
+
   return Math.min(viewport.width / horizontal, viewport.height / vertical) / cameraConfig.padding;
 }

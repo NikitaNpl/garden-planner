@@ -1,11 +1,12 @@
-import { it, expect } from 'vitest';
+import { expect, it } from 'vitest';
 
-import { cellOrigin, cellCenter, createSpace, pointToCell, snapToGrid } from './space';
+import { cellCenter, cellOrigin, createSpace, pointToCell, snapToGrid } from './space';
 
 const space = createSpace(300, 150, 25);
 
 it('indexes a rectangular grid from its corner', () => {
   expect([space.columns, space.rows]).toEqual([12, 6]);
+
   for (const [xCm, yCm, column, row] of [
     [0, 0, 0, 0],
     [24, 25, 0, 1],
@@ -15,10 +16,12 @@ it('indexes a rectangular grid from its corner', () => {
     expect(pointToCell(space, { xCm, yCm })).toEqual(cell);
     expect(snapToGrid(space, { xCm, yCm })).toEqual(cellOrigin(space, cell));
   }
+
   expect(cellCenter(space, { column: 1, row: 2 })).toEqual({
     xCm: 37,
     yCm: 62,
   });
+
   expect(cellCenter(createSpace(100, 50, 50), { column: 1, row: 0 })).toEqual({
     xCm: 75,
     yCm: 25,

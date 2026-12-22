@@ -1,13 +1,21 @@
-import { useState, useRef, useCallback } from 'react';
-import { GardenScene } from './engine/GardenScene';
-import { defaultSpace as space, type GridCell } from './domain/space';
-import type { CameraController } from './engine/CameraController';
-import { cameraConfig } from './engine/cameraMath';
-import type { Hit, InteractionMode } from './engine/CellInteraction';
+import { useCallback, useRef, useState } from 'react';
+
+import { type GridCell } from '@/domain/space';
+import type { CameraController } from '@/engine/CameraController';
+import { cameraConfig } from '@/engine/cameraMath';
+import type { Hit, InteractionMode } from '@/engine/CellInteraction';
+import { GardenScene } from '@/engine/GardenScene';
+
+import { ObjectPanel } from './ObjectPanel';
+import { useObjectEditor } from './useObjectEditor';
+
 function cellLabel(c: GridCell | null) {
   return c ? [c.column, c.row].join(', ') : '—';
 }
+
 export default function App() {
+  const editor = useObjectEditor();
+  const space = editor.history.space;
   const controller = useRef<CameraController>(null);
   const azimuth = useRef<HTMLOutputElement>(null);
   const setAzimuth = useCallback((value: number) => {
@@ -17,10 +25,11 @@ export default function App() {
   const [mode, setMode] = useState<InteractionMode>('edit');
   const [hit, setHit] = useState<Hit | null>(null);
   const [selected, setSelected] = useState<GridCell | null>(null);
+
   return (
     <main>
       <header>
-        <span>GARDEN PLANNER / POC-03</span>
+        <span>GARDEN PLANNER / POC-04</span>
         <h1>Мой сад</h1>
       </header>
       <section className="viewport" aria-label="Трёхмерный сад">
@@ -28,6 +37,7 @@ export default function App() {
           controller={controller}
           mode={mode}
           space={space}
+          editor={editor}
           onAzimuth={setAzimuth}
           onHover={setHit}
           onSelect={setSelected}
@@ -42,7 +52,13 @@ export default function App() {
         <button onClick={() => controller.current?.fitToSpace()}>Вписать участок</button>
         <label>
           Режим{' '}
-          <select value={mode} onChange={(e) => setMode(e.target.value as InteractionMode)}>
+          <select
+            value={mode}
+            onChange={(e) => {
+              editor.cancel();
+              setMode(e.target.value as InteractionMode);
+            }}
+          >
             <option value="edit">Редактирование</option>
             <option value="view">Просмотр</option>
           </select>
@@ -53,6 +69,7 @@ export default function App() {
         один палец — вращение, два — масштаб и перемещение. Клик или касание выбирает клетку в
         режиме редактирования.
       </p>
+      <ObjectPanel editor={editor} editable={mode === 'edit'} />
       <aside aria-label="Диагностика координат">
         <h2>Координаты участка</h2>
         <p>

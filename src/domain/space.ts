@@ -1,3 +1,5 @@
+import type { SceneObject } from './objects';
+
 export interface GardenPoint {
   xCm: number;
   yCm: number;
@@ -9,6 +11,7 @@ export interface GridCell {
 }
 
 export interface GardenSpace {
+  readonly objects: readonly SceneObject[];
   readonly widthCm: number;
   readonly heightCm: number;
   readonly gridSizeCm: number;
@@ -26,7 +29,8 @@ export function createSpace(widthCm: number, heightCm: number, gridSizeCm: numbe
   const columns = widthCm / gridSizeCm,
     rows = heightCm / gridSizeCm;
   if (!Number.isSafeInteger(columns * rows)) throw new RangeError('Too many cells');
-  return Object.freeze({ widthCm, heightCm, gridSizeCm, columns, rows });
+
+  return Object.freeze({ widthCm, heightCm, gridSizeCm, columns, rows, objects: [] });
 }
 
 export const defaultSpace = createSpace(1000, 1000, 50);
@@ -61,6 +65,7 @@ export function cellOrigin(space: GardenSpace, cell: GridCell): GardenPoint {
     cell.row >= space.rows
   )
     throw new RangeError('Cell outside space');
+
   return {
     xCm: cell.column * space.gridSizeCm,
     yCm: cell.row * space.gridSizeCm,
@@ -70,10 +75,12 @@ export function cellOrigin(space: GardenSpace, cell: GridCell): GardenPoint {
 export function cellCenter(space: GardenSpace, cell: GridCell): GardenPoint {
   const point = cellOrigin(space, cell),
     half = Math.floor(space.gridSizeCm / 2);
+
   return { xCm: point.xCm + half, yCm: point.yCm + half };
 }
 
 export function snapToGrid(space: GardenSpace, point: GardenPoint) {
   const cell = pointToCell(space, point);
+
   return cell && cellOrigin(space, cell);
 }

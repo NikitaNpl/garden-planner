@@ -1,8 +1,9 @@
 import { OrbitControls } from '@react-three/drei';
 import { useFrame, useThree } from '@react-three/fiber';
-import { useLayoutEffect, useRef, type RefObject } from 'react';
+import { type RefObject, useLayoutEffect, useRef } from 'react';
 import { OrthographicCamera } from 'three';
 import type { OrbitControls as Orbit } from 'three-stdlib';
+
 import { CameraController } from './CameraController';
 import { cameraConfig as cfg, normalizeAzimuth, radians } from './cameraMath';
 
@@ -19,6 +20,7 @@ export function CameraRig({
 }: CameraBinding & { width: number; depth: number }) {
   const controls = useRef<Orbit>(null);
   const { camera, gl, get, size } = useThree();
+
   useLayoutEffect(() => {
     if (!(camera instanceof OrthographicCamera) || !controls.current) return;
     const rig = new CameraController(camera, controls.current, width, depth, () => get().size);
@@ -29,15 +31,19 @@ export function CameraRig({
         configurable: true,
         value: () => ({ ...rig.getState(), position: camera.position.toArray() }),
       });
+
     return () => {
       controller.current = null;
       Reflect.deleteProperty(gl.domElement, 'readGardenCamera');
     };
   }, [controller, width, depth, camera, get, gl]);
+
   useLayoutEffect(() => {
     controller.current?.resize();
   }, [controller, size.width, size.height]);
+
   useFrame((_, dt) => controller.current?.update(dt), -0.5);
+
   return (
     <OrbitControls
       ref={controls}
