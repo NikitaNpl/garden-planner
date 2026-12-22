@@ -1,5 +1,6 @@
 import { OrthographicCamera, Spherical, Vector3 } from 'three';
 import type { OrbitControls } from 'three-stdlib';
+
 import {
   cameraConfig as cfg,
   clampZoom,
@@ -73,12 +74,14 @@ export class CameraController {
 
   update(dt: number) {
     const target = this.orbit.target;
+
     if (this.remaining) {
       const step = turnStep(this.remaining, dt);
       this.remaining -= step;
       this.camera.position.sub(target).applyAxisAngle(this.up, radians(step)).add(target);
       this.orbit.update();
     }
+
     // Keep the central ray on the plot, including after rotating around a raised pan target.
     const direction = this.offset.copy(this.camera.position).sub(target);
     const slopeX = direction.x / direction.y,
@@ -91,6 +94,7 @@ export class CameraController {
     const x = clamp(target.x - target.y * slopeX, inset, this.width - inset) + y * slopeX;
     const z = clamp(target.z - target.y * slopeZ, inset, this.depth - inset) + y * slopeZ;
     const shift = this.offset.set(x - target.x, y - target.y, z - target.z);
+
     if (shift.lengthSq() > 1e-20) {
       target.add(shift);
       this.camera.position.add(shift);
@@ -127,9 +131,11 @@ export class CameraController {
     this.fitted = false;
     this.orbit.target.copy(this.center);
     const radius = Math.max(2, Math.max(this.width, this.depth) * Math.sqrt(3));
+
     this.camera.position
       .setFromSpherical(new Spherical(radius, radians(90 - cfg.elevation), radians(cfg.azimuth)))
       .add(this.center);
+
     this.orbit.update();
     this.resize();
   }

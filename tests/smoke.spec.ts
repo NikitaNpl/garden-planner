@@ -1,4 +1,4 @@
-import { test, expect, type Locator } from '@playwright/test';
+import { expect, type Locator, test } from '@playwright/test';
 
 type CameraState = {
   position: [number, number, number];
@@ -12,12 +12,14 @@ async function readCamera(canvas: Locator, frameCount: number) {
       readGardenCamera?: () => CameraState | null;
     };
     const frames: CameraState[] = [];
+
     for (let frame = 0; frame < count; frame++) {
       await new Promise<void>((resolve) => requestAnimationFrame(() => resolve()));
       const state = source.readGardenCamera?.();
       if (!state) return [];
       frames.push(state);
     }
+
     return frames;
   }, frameCount);
 }
@@ -28,6 +30,7 @@ async function expectCamera(canvas: Locator, expected: CameraState, label: strin
     .poll(
       async () => {
         const frames = await readCamera(canvas, 8);
+
         return frames.map((frame) => ({
           position: frame.position.map((value, i) => value - expected.position[i]),
           target: frame.target.map((value, i) => value - expected.target[i]),
@@ -50,6 +53,7 @@ async function expectGardenPixels(canvas: Locator) {
     .poll(
       async () => {
         const png = await canvas.screenshot();
+
         return canvas.page().evaluate(async (base64) => {
           const bytes = Uint8Array.from(atob(base64), (char) => char.charCodeAt(0));
           const bitmap = await createImageBitmap(new Blob([bytes], { type: 'image/png' }));
@@ -60,11 +64,13 @@ async function expectGardenPixels(canvas: Locator) {
           const pixels = context.getImageData(0, 0, 96, 96).data;
           let grass = 0,
             soil = 0;
+
           for (let i = 0; i < pixels.length; i += 4) {
             const [r, g, b] = [pixels[i], pixels[i + 1], pixels[i + 2]];
             if (g > r + 10 && g > b + 35) grass++;
             if (r > g + 15 && g > b + 10) soil++;
           }
+
           return { grass, soil, hasTerrain: grass > 100 && soil > 10 };
         }, png.toString('base64'));
       },
@@ -78,6 +84,7 @@ test('renders the garden and restores the camera after interaction', async ({ pa
   page.on('pageerror', (error) => errors.push(error.message));
   let phase = 'initial render';
   const canvas = page.locator('canvas');
+
   try {
     await page.goto('/');
     await expect(page.getByRole('heading', { name: 'Мой сад' })).toBeVisible();
@@ -169,10 +176,12 @@ test('renders the garden and restores the camera after interaction', async ({ pa
     expect(errors).toEqual([]);
   } catch (error) {
     const camera = await readCamera(canvas, 1).catch(() => []);
+
     await testInfo.attach('camera-diagnostics', {
       body: JSON.stringify({ phase, camera, viewport: page.viewportSize(), errors }, null, 2),
       contentType: 'application/json',
     });
+
     throw error;
   }
 });
