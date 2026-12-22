@@ -1,0 +1,228 @@
+name: Codex review follow-up
+
+on:
+  pull_request:
+    types: [synchronize]
+  workflow_dispatch:
+    inputs:
+      pr_number:
+        description: Open pull request number
+        required: true
+        type: string
+
+permissions: {}
+
+concurrency:
+  group: codex-follow-up-${{ github.event.pull_request.number || inputs.pr_number }}
+  cancel-in-progress: true
+
+jobs:
+  recheck:
+    if: github.event_name == 'workflow_dispatch' || github.event.pull_request.head.repo.full_name == github.repository
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    permissions:
+      contents: read
+      pull-requests: read
+    outputs:
+      pr: ${{ steps.snapshot.outputs.pr }}
+      head: ${{ steps.snapshot.outputs.head }}
+      targets: ${{ steps.snapshot.outputs.targets }}
+      results: ${{ steps.recheck.outputs.final-message }}
+    steps:
+      - name: Find open Codex review threads
+        id: snapshot
+        uses: actions/github-script@v8
+        env:
+          REQUESTED_PR: ${{ github.event.pull_request.number || inputs.pr_number }}
+        with:
+          script: |
+            const fs = require('node:fs');
+            const path = require('node:path');
+            const pr = Number(process.env.REQUESTED_PR);
+            if (!Number.isSafeInteger(pr) || pr < 1) {
+              core.setFailed('Expected a positive pull request number.');
+              return;
+            }
+
+            const { owner, repo } = context.repo;
+            const { data: pull } = await github.rest.pulls.get({ owner, repo, pull_number: pr });
+            const head = pull.head.sha;
+            const eventHead = context.payload.pull_request?.head.sha;
+            if (pull.state !== 'open' || pull.draft ||
+                pull.head.repo?.full_name !== pull.base.repo.full_name ||
+                (eventHead && eventHead !== head)) {
+              core.notice('Expected an open, ready, same-repository PR at the requested revision.');
+              return;
+            }
+
+            const query = `
+              query($owner: String!, $repo: String!, $pr: Int!, $after: String) {
+                repository(owner: $owner, name: $repo) {
+                  pullRequest(number: $pr) {
+                    reviewThreads(first: 100, after: $after) {
+                      pageInfo { hasNextPage endCursor }
+                      nodes {
+                        id
+                        isResolved
+                        comments(first: 1) {
+                          nodes {
+                            fullDatabaseId body path line originalLine
+                            author { login }
+                            originalCommit { oid }
+                          }
+                        }
+                      }
+                    }
+                  }
+                }
+              }`;
+            const replies = await github.paginate(github.rest.pulls.listReviewComments, {
+              owner, repo, pull_number: pr, per_page: 100,
+            });
+            const alreadyReplied = new Set(replies
+              .filter(reply => reply.user?.login === 'github-actions[bot]' && reply.in_reply_to_id &&
+                reply.body.includes('<!-- codex-follow-up:' + head + ':' + reply.in_reply_to_id + ' -->'))
+              .map(reply => String(reply.in_reply_to_id)));
+            const codexAuthors = new Set(['chatgpt-codex-connector', 'chatgpt-codex-connector[bot]']);
+            const threads = [];
+            let after = null;
+            do {
+              const { repository } = await github.graphql(query, { owner, repo, pr, after });
+              const reviewThreads = repository.pullRequest.reviewThreads;
+              for (const thread of reviewThreads.nodes) {
+                const root = thread.comments.nodes[0];
+                const commentId = String(root?.fullDatabaseId ?? '');
+                if (thread.isResolved || !/^[1-9][0-9]*$/.test(commentId) ||
+                    !codexAuthors.has(root.author?.login) || alreadyReplied.has(commentId)) continue;
+                threads.push({
+                  threadId: thread.id,
+                  commentId,
+                  path: root.path,
+                  line: root.line ?? root.originalLine,
+                  originalCommit: root.originalCommit?.oid ?? null,
+                  body: root.body,
+                });
+              }
+              after = reviewThreads.pageInfo.hasNextPage ? reviewThreads.pageInfo.endCursor : null;
+            } while (after);
+
+            if (!threads.length) {
+              core.notice('No open Codex threads need a reply for this commit.');
+              return;
+            }
+
+            fs.writeFileSync(path.join(process.env.RUNNER_TEMP, 'codex-review-threads.json'),
+              JSON.stringify({ head, threads }), { flag: 'wx' });
+            core.setOutput('pr', pr);
+            core.setOutput('head', head);
+            core.setOutput('targets', JSON.stringify(threads.map(({ threadId, commentId }) => ({
+              threadId, commentId,
+            }))));
+
+      - name: Check out the commit being reviewed
+        if: steps.snapshot.outputs.head != ''
+        uses: actions/checkout@v4
+        with:
+          ref: ${{ steps.snapshot.outputs.head }}
+          fetch-depth: 0
+          persist-credentials: false
+
+      - name: Recheck findings with Codex
+        id: recheck
+        if: steps.snapshot.outputs.head != ''
+        uses: openai/codex-action@v1
+        with:
+          openai-api-key: ${{ secrets.OPENAI_API_KEY }}
+          permission-profile: ':read-only'
+          prompt: |
+            Use the $pr-review-followup skill from .agents/skills/pr-review-followup/SKILL.md.
+            Its thread snapshot is at ${{ runner.temp }}/codex-review-threads.json.
+            Review the checked-out revision. Return exactly one result per supplied comment.
+          output-schema: |
+            {
+              "type": "object",
+              "additionalProperties": false,
+              "properties": {
+                "results": {
+                  "type": "array",
+                  "items": {
+                    "type": "object",
+                    "additionalProperties": false,
+                    "properties": {
+                      "commentId": { "type": "string" },
+                      "status": { "type": "string", "enum": ["fixed", "still_present", "uncertain"] },
+                      "reply": { "type": "string" }
+                    },
+                    "required": ["commentId", "status", "reply"]
+                  }
+                }
+              },
+              "required": ["results"]
+            }
+
+  reply:
+    needs: recheck
+    if: needs.recheck.outputs.head != ''
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    permissions:
+      pull-requests: write
+    steps:
+      - name: Reply in the existing threads
+        uses: actions/github-script@v8
+        env:
+          PR_NUMBER: ${{ needs.recheck.outputs.pr }}
+          REVIEWED_SHA: ${{ needs.recheck.outputs.head }}
+          TARGETS: ${{ needs.recheck.outputs.targets }}
+          RESULTS: ${{ needs.recheck.outputs.results }}
+        with:
+          script: |
+            const { owner, repo } = context.repo;
+            const pull_number = Number(process.env.PR_NUMBER);
+            const head = process.env.REVIEWED_SHA;
+            const targets = new Map(JSON.parse(process.env.TARGETS).map(({ threadId, commentId }) =>
+              [commentId, threadId]));
+            const { results } = JSON.parse(process.env.RESULTS);
+            const labels = {
+              fixed: 'Исправлено',
+              still_present: 'Замечание актуально',
+              uncertain: 'Недостаточно данных',
+            };
+            const valid = Array.isArray(results) && results.length === targets.size &&
+              new Set(results.map(result => result.commentId)).size === targets.size &&
+              results.every(({ commentId, status, reply }) => targets.has(commentId) &&
+                Object.hasOwn(labels, status) && typeof reply === 'string' &&
+                reply.trim().length > 0 && reply.length <= 4000);
+            if (!valid) {
+              core.setFailed('Codex returned an invalid result for the review snapshot.');
+              return;
+            }
+
+            const replies = await github.paginate(github.rest.pulls.listReviewComments, {
+              owner, repo, pull_number, per_page: 100,
+            });
+
+            for (const { commentId, status, reply } of results) {
+              const marker = '<!-- codex-follow-up:' + head + ':' + commentId + ' -->';
+              if (replies.some(item => item.user?.login === 'github-actions[bot]' &&
+                  String(item.in_reply_to_id) === commentId && item.body.includes(marker))) continue;
+
+              const { node } = await github.graphql(
+                'query($id: ID!) { node(id: $id) { ... on PullRequestReviewThread { isResolved } } }',
+                { id: targets.get(commentId) },
+              );
+              if (!node || node.isResolved) continue;
+
+              const { data: pull } = await github.rest.pulls.get({ owner, repo, pull_number });
+              if (pull.state !== 'open' || pull.draft || pull.head.sha !== head) {
+                core.notice('The PR changed during recheck. Skipping publication for the older revision.');
+                return;
+              }
+
+              await github.rest.pulls.createReplyForReviewComment({
+                owner, repo, pull_number, comment_id: commentId,
+                body: '**' + labels[status] + '** (`' + head.slice(0, 7) + '`)\n\n' +
+                  reply.trim() + '\n\n' + marker,
+              });
+            }
